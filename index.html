@@ -1,0 +1,1185 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Observación de Aislamientos - SESCAM</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/docx@8.0.0/build/index.js"></script>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // ==========================================
+        // CONFIGURACIÓN
+        // ==========================================
+        // IMPORTANTE: usa la MISMA URL de Apps Script que en Higiene de Manos
+        // (hay que añadir las acciones 'saveAislamiento' y el filtro tipo=aislamiento
+        // al script existente; ver Codigo_Aislamientos_AppsScript.gs adjunto).
+        const GOOGLE_SHEET_URL = 'https://script.google.com/macros/s/AKfycbxTLZdYb7wDlN1JGSRYKLvZ5-sWp5ujKsAF0xR6whtvrPugoxK8_sRj3rU6NY2HrSc0/exec';
+        const ADMIN_PASSWORD = 'admin2026';
+
+        const hospitales = ['HUT', 'HVV', 'HPT', 'CEDT'];
+
+        const plantasPorHospital = {
+            'HUT': ['F1-P3', 'F1-P4', 'F1-P5', 'F1-P6', 'F2-P3', 'F2-P4', 'F2-P5', 'F2-P6', 'F3-P3', 'F3-P4', 'F3-P5', 'F3-P6', 'F4-P3', 'F4-P4', 'F4-P5', 'F4-P6', 'E1-P2', 'E2-P3', 'E1-P4', 'E1-P5', 'F1-P2', 'Edificio D'],
+            'HVV': ['UAC', '2ª Izq', '3ª Izq', '1ª Der', '2ª Der', '3ª Der', '4ª Der'],
+            'HPT': ['Sala 3', 'Sala 4', 'Sala 6 (UME)'],
+            'CEDT': ['Torrijos', 'Illescas', 'San Ildefonso', 'Quintanar', 'Ocaña']
+        };
+
+        const serviciosPorHospital = {
+            'HUT': ['Cardiología', 'Cirugía General', 'Consultas Externas', 'Digestivo', 'Endocrinología', 'Farmacia', 'Ginecología', 'Hematología', 'Laboratorio', 'Medicina Interna', 'Neonatología', 'Nefrología', 'Neumología', 'Neurocirugía', 'Neurología', 'Obstetricia', 'Oncología', 'Otorrinolaringología', 'Pediatría', 'Psiquiatría', 'Radiología', 'Rehabilitación', 'Traumatología', 'UCC', 'UCI 4ªP', 'UCI 5ªP', 'UCIP', 'UCOR', 'URPA', 'Urgencias', 'Medicina Preventiva', 'Otros'],
+            'HVV': ['Consultas Externas', 'Geriatría HVV', 'Rehabilitación', 'UAC', 'Medicina Preventiva', 'Otros'],
+            'HPT': ['Cardiología', 'Cirugía General', 'Consultas Externas', 'Digestivo', 'Endocrinología', 'Farmacia', 'Ginecología', 'Hematología', 'Hospital de Día', 'Laboratorio', 'Medicina Interna', 'Nefrología', 'Neumología', 'Neurocirugía', 'Neurología', 'Oncología', 'Otorrinolaringología', 'Pediatría', 'Radiología', 'Rehabilitación', 'Salud Mental', 'Traumatología', 'URPA', 'Medicina Preventiva', 'Otros'],
+            'CEDT': ['Consultas', 'Medicina Preventiva', 'Otros']
+        };
+
+        const roles = ['Observador@', 'Coordinador@'];
+
+        const tiposAislamiento = [
+            { id: 'Precauciones estándar', icono: '🧴', color: 'bg-slate-100 border-slate-400', colorSel: 'bg-slate-300 border-slate-600' },
+            { id: 'Contacto', icono: '🧤', color: 'bg-orange-100 border-orange-400', colorSel: 'bg-orange-300 border-orange-600' },
+            { id: 'Gotas', icono: '💧', color: 'bg-blue-100 border-blue-400', colorSel: 'bg-blue-300 border-blue-600' },
+            { id: 'Aéreo', icono: '😷', color: 'bg-red-100 border-red-400', colorSel: 'bg-red-300 border-red-600' },
+            { id: 'Protector', icono: '🛡️', color: 'bg-green-100 border-green-400', colorSel: 'bg-green-300 border-green-600' },
+            { id: 'Mixto', icono: '⚠️', color: 'bg-purple-100 border-purple-400', colorSel: 'bg-purple-300 border-purple-600' }
+        ];
+
+        const diagnosticos = ['Clostridioides difficile', 'COVID-19', 'Tuberculosis', 'Gripe', 'SARM', 'BLEE', 'CPE', 'Candida auris', 'Varicela', 'Otro'];
+
+        const incidenciasDisponibles = ['Falta bata', 'Falta guantes', 'Falta mascarillas', 'Cartel incorrecto', 'Higiene de manos incorrecta', 'Puerta abierta', 'Material compartido', 'Residuos incorrectos', 'Otra'];
+
+        const valoraciones = [
+            { id: 'Excelente', color: 'bg-green-600' },
+            { id: 'Adecuado', color: 'bg-blue-600' },
+            { id: 'Mejorable', color: 'bg-yellow-500' },
+            { id: 'Deficiente', color: 'bg-red-600' }
+        ];
+
+        const acciones = ['Sin intervención', 'Información verbal', 'Formación inmediata', 'Aviso supervisor', 'Incidencia crítica'];
+
+        // ==========================================
+        // GESTIÓN DE USUARIOS (GOOGLE SHEETS)
+        // Se reutiliza EXACTAMENTE la misma sesión que en Higiene de Manos
+        // ==========================================
+
+        const getCurrentUser = () => {
+            try {
+                const stored = localStorage.getItem('hm_current_user');
+                if (!stored || stored === 'null' || stored === 'undefined') return null;
+                return JSON.parse(stored);
+            } catch (error) {
+                console.error('Error al obtener usuario actual:', error);
+                localStorage.removeItem('hm_current_user');
+                return null;
+            }
+        };
+        const setCurrentUser = (user) => localStorage.setItem('hm_current_user', JSON.stringify(user));
+
+        const registerUser = async (userData) => {
+            if (!GOOGLE_SHEET_URL) {
+                alert('⚠️ ERROR: Google Sheets no está configurado.');
+                return { status: 'error', message: 'Google Sheets no configurado' };
+            }
+            try {
+                const response = await fetch(GOOGLE_SHEET_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain' },
+                    body: JSON.stringify({
+                        action: 'register',
+                        username: userData.username,
+                        password: userData.password,
+                        nombre: userData.nombre,
+                        rol: userData.rol,
+                        hospital: userData.hospital,
+                        servicio: userData.servicio
+                    }),
+                    redirect: 'follow'
+                });
+                const text = await response.text();
+                try {
+                    const result = JSON.parse(text);
+                    if (result.status === 'success' || result.message === 'Datos guardados correctamente') {
+                        return { status: 'success', message: 'Usuario registrado correctamente' };
+                    }
+                    return result;
+                } catch (parseError) {
+                    if (response.status === 200) return { status: 'success', message: 'Usuario registrado correctamente' };
+                    return { status: 'error', message: 'Error al procesar respuesta del servidor' };
+                }
+            } catch (error) {
+                return { status: 'error', message: 'Error de conexión: ' + error.message };
+            }
+        };
+
+        const loginUser = async (username, password) => {
+            if (!GOOGLE_SHEET_URL) {
+                alert('⚠️ ERROR: Google Sheets no está configurado.');
+                return { status: 'error', message: 'Google Sheets no configurado' };
+            }
+            try {
+                const response = await fetch(GOOGLE_SHEET_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain' },
+                    body: JSON.stringify({ action: 'login', username, password }),
+                    redirect: 'follow'
+                });
+                const text = await response.text();
+                try {
+                    const result = JSON.parse(text);
+                    if (result.status === 'success' && result.user) {
+                        setCurrentUser(result.user);
+                        return result;
+                    }
+                    return result;
+                } catch (parseError) {
+                    return { status: 'error', message: 'Error al procesar respuesta del servidor' };
+                }
+            } catch (error) {
+                return { status: 'error', message: 'Error de conexión: ' + error.message };
+            }
+        };
+
+        const logoutUser = () => localStorage.removeItem('hm_current_user');
+
+        // ==========================================
+        // CÁLCULO DE CUMPLIMIENTO
+        // ==========================================
+        const calcularCumplimiento = (f) => {
+            const items = [
+                f.cartelColocado, f.cartelVisible, f.cartelCumplimentado,
+                f.puertaCerrada, f.materialExclusivo, f.contenedorResiduos, f.solucionHidroalcoholica, f.lavamanosOperativo, f.habitacionLimpia,
+                f.guantesDisponibles, f.bataDisponible, f.mascarillaQuirurgica, f.ffp2ffp3, f.proteccionOcular,
+                f.pacienteInformado, f.pacienteCumple
+            ];
+            f.profesionales.forEach(p => {
+                items.push(p.antesHM, p.antesBata, p.antesGuantes, p.antesMascarilla, p.antesProteccionOcular,
+                    p.duranteMantiene, p.duranteEvita, p.duranteUsaEpis,
+                    p.salidaRetira, p.salidaHM, p.salidaResiduos);
+            });
+            const cumplidos = items.filter(Boolean).length;
+            return items.length === 0 ? 0 : Math.round((cumplidos / items.length) * 100);
+        };
+
+        const nuevoProfesional = () => ({
+            id: 'P' + Math.random().toString(36).slice(2, 9),
+            antesHM: false, antesBata: false, antesGuantes: false, antesMascarilla: false, antesProteccionOcular: false,
+            duranteMantiene: false, duranteEvita: false, duranteUsaEpis: false,
+            salidaRetira: false, salidaHM: false, salidaResiduos: false
+        });
+
+        const generateObsID = async (fecha, hospital) => {
+            const dateStr = fecha.replace(/-/g, '');
+            try {
+                const result = await obtenerObservacionesAislamiento({ fechaInicio: fecha, fechaFin: fecha, hospital }, null);
+                const delDia = result.success ? result.data : [];
+                const sequence = String(delDia.length + 1).padStart(4, '0');
+                return `AIS-${dateStr}-${hospital}-${sequence}`;
+            } catch (error) {
+                const sequence = String(Math.floor(Math.random() * 1000) + 1).padStart(4, '0');
+                return `AIS-${dateStr}-${hospital}-${sequence}`;
+            }
+        };
+
+        // ==========================================
+        // GOOGLE SHEETS — OBSERVACIONES DE AISLAMIENTO
+        // ==========================================
+
+        const guardarObservacionAislamiento = async (datos) => {
+            if (!GOOGLE_SHEET_URL) return { status: 'success', local: true };
+            try {
+                const response = await fetch(GOOGLE_SHEET_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain' },
+                    body: JSON.stringify({ action: 'saveAislamiento', ...datos }),
+                    redirect: 'follow'
+                });
+                const text = await response.text();
+                return JSON.parse(text);
+            } catch (error) {
+                console.error('Error al guardar:', error);
+                return { status: 'error', error: error.message };
+            }
+        };
+
+        const obtenerObservacionesAislamiento = async (filtros = {}, currentUser = null) => {
+            if (!GOOGLE_SHEET_URL) return { success: false, data: [] };
+            try {
+                let url = GOOGLE_SHEET_URL;
+                const params = new URLSearchParams();
+                params.append('tipo', 'aislamiento');
+                if (currentUser) {
+                    params.append('username', currentUser.username);
+                    params.append('rol', currentUser.rol);
+                }
+                if (filtros.hospital) params.append('hospital', filtros.hospital);
+                if (filtros.servicio) params.append('servicio', filtros.servicio);
+                if (filtros.fechaInicio) params.append('fechaInicio', filtros.fechaInicio);
+                if (filtros.fechaFin) params.append('fechaFin', filtros.fechaFin);
+                if (filtros.mes) params.append('mes', parseInt(filtros.mes));
+                if (filtros.año) params.append('año', filtros.año);
+                url += '?' + params.toString();
+
+                const response = await fetch(url, { method: 'GET', headers: { 'Accept': 'application/json' } });
+                const data = await response.json();
+
+                if (data.status === 'success') {
+                    const datosMapeados = (data.data || []).map(item => {
+                        let profesionales = [];
+                        try { profesionales = JSON.parse(item.ProfesionalesJSON || item.profesionales || '[]'); } catch (e) {}
+                        return {
+                            observacionID: item.ObservacionID || item.observacionID || '',
+                            fecha: item.Fecha || item.fecha || '',
+                            hora: item.Hora || item.hora || '',
+                            observador: item.Observador || item.observador || '',
+                            hospital: item.Hospital || item.hospital || '',
+                            planta: item.Planta || item.planta || '',
+                            servicio: item.Servicio || item.servicio || '',
+                            unidad: item.Unidad || item.unidad || '',
+                            habitacion: item.Habitacion || item.habitacion || '',
+                            cama: item.Cama || item.cama || '',
+                            tipoAislamiento: item.TipoAislamiento || item.tipoAislamiento || '',
+                            diagnostico: item.Diagnostico || item.diagnostico || '',
+                            cumplimiento: parseInt(item.Cumplimiento || item.cumplimiento || 0),
+                            incidencias: (item.Incidencias || item.incidencias || '').split('|').filter(Boolean),
+                            valoracion: item.Valoracion || item.valoracion || '',
+                            accion: item.Accion || item.accion || '',
+                            comentarios: item.Comentarios || item.comentarios || '',
+                            profesionales
+                        };
+                    });
+                    return { success: true, data: datosMapeados, total: datosMapeados.length };
+                }
+                throw new Error(data.message || 'Error en la respuesta');
+            } catch (error) {
+                console.error('Error al obtener datos:', error);
+                return { success: false, error: error.message, data: [] };
+            }
+        };
+
+        // ==========================================
+        // EXPORTACIÓN A EXCEL
+        // ==========================================
+        const exportarExcelAislamiento = (datos, nombreArchivo = 'aislamientos.xlsx') => {
+            const datosParaExcel = datos.map(o => ({
+                'ID Observación': o.observacionID || '',
+                'Fecha': o.fecha,
+                'Hora': o.hora,
+                'Observador': o.observador,
+                'Hospital': o.hospital,
+                'Planta': o.planta,
+                'Servicio': o.servicio,
+                'Unidad': o.unidad,
+                'Habitación': o.habitacion,
+                'Cama': o.cama,
+                'Tipo Aislamiento': o.tipoAislamiento,
+                'Diagnóstico': o.diagnostico,
+                'Cumplimiento (%)': o.cumplimiento,
+                'Valoración': o.valoracion,
+                'Acción realizada': o.accion,
+                'Incidencias': (o.incidencias || []).join(', '),
+                'Comentarios': o.comentarios || ''
+            }));
+            const wb = XLSX.utils.book_new();
+            const ws = XLSX.utils.json_to_sheet(datosParaExcel);
+            XLSX.utils.book_append_sheet(wb, ws, 'Observaciones');
+
+            const media = datos.length ? Math.round(datos.reduce((a, o) => a + (o.cumplimiento || 0), 0) / datos.length) : 0;
+            const resumen = [{ 'Total Observaciones': datos.length, 'Cumplimiento medio (%)': media }];
+            const wsResumen = XLSX.utils.json_to_sheet(resumen);
+            XLSX.utils.book_append_sheet(wb, wsResumen, 'Resumen');
+
+            XLSX.writeFile(wb, nombreArchivo);
+        };
+
+        // ==========================================
+        // EXPORTACIÓN A WORD (INFORME EJECUTIVO)
+        // ==========================================
+        const exportarInformeWordAislamiento = async (datos, periodo, filtros = {}) => {
+            const { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType } = docx;
+
+            const total = datos.length;
+            const media = total ? Math.round(datos.reduce((a, o) => a + (o.cumplimiento || 0), 0) / total) : 0;
+
+            const porServicio = {};
+            datos.forEach(d => {
+                const s = d.servicio || 'Sin especificar';
+                if (!porServicio[s]) porServicio[s] = { total: 0, suma: 0 };
+                porServicio[s].total++;
+                porServicio[s].suma += (d.cumplimiento || 0);
+            });
+
+            const incidenciasCount = {};
+            datos.forEach(d => (d.incidencias || []).forEach(i => { incidenciasCount[i] = (incidenciasCount[i] || 0) + 1; }));
+
+            let conclusion = '';
+            if (media >= 90) conclusion = 'El cumplimiento de las medidas de aislamiento es EXCELENTE (≥90%). Se recomienda mantener las buenas prácticas actuales.';
+            else if (media >= 70) conclusion = 'El cumplimiento de las medidas de aislamiento es ACEPTABLE (70-90%). Se recomienda reforzar la formación en los puntos con mayor incumplimiento.';
+            else conclusion = 'El cumplimiento de las medidas de aislamiento requiere MEJORA (<70%). Se recomienda implementar acciones correctivas urgentes.';
+
+            const doc = new Document({
+                sections: [{
+                    properties: {},
+                    children: [
+                        new Paragraph({ text: 'INFORME EJECUTIVO', heading: HeadingLevel.HEADING_1, alignment: AlignmentType.CENTER, spacing: { after: 400 } }),
+                        new Paragraph({ text: 'Observación de Aislamientos Hospitalarios', heading: HeadingLevel.HEADING_2, alignment: AlignmentType.CENTER, spacing: { after: 600 } }),
+                        new Paragraph({ children: [new TextRun({ text: 'Período: ', bold: true }), new TextRun({ text: periodo })], spacing: { after: 200 } }),
+                        ...(filtros.hospital ? [new Paragraph({ children: [new TextRun({ text: 'Hospital: ', bold: true }), new TextRun({ text: filtros.hospital })], spacing: { after: 200 } })] : []),
+                        new Paragraph({ text: '', spacing: { after: 400 } }),
+                        new Paragraph({ text: '1. RESUMEN EJECUTIVO', heading: HeadingLevel.HEADING_2, spacing: { after: 200 } }),
+                        new Paragraph({ text: `Se han registrado ${total} observaciones con un cumplimiento medio del ${media}%.`, spacing: { after: 400 } }),
+                        new Paragraph({ text: '2. CUMPLIMIENTO POR SERVICIO', heading: HeadingLevel.HEADING_2, spacing: { after: 200 } }),
+                        ...Object.entries(porServicio).map(([s, d]) => new Paragraph({
+                            children: [new TextRun({ text: `${s}: `, bold: true }), new TextRun({ text: `${Math.round(d.suma / d.total)}% (${d.total} observaciones)` })],
+                            spacing: { after: 100 }
+                        })),
+                        new Paragraph({ text: '', spacing: { after: 300 } }),
+                        new Paragraph({ text: '3. INCIDENCIAS MÁS FRECUENTES', heading: HeadingLevel.HEADING_2, spacing: { after: 200 } }),
+                        ...(Object.keys(incidenciasCount).length === 0
+                            ? [new Paragraph({ text: 'No se registraron incidencias en el período.', spacing: { after: 300 } })]
+                            : Object.entries(incidenciasCount).sort((a, b) => b[1] - a[1]).map(([i, n]) => new Paragraph({
+                                children: [new TextRun({ text: `${i}: `, bold: true }), new TextRun({ text: `${n} veces` })],
+                                spacing: { after: 100 }
+                            }))),
+                        new Paragraph({ text: '', spacing: { after: 300 } }),
+                        new Paragraph({ text: '4. CONCLUSIÓN', heading: HeadingLevel.HEADING_2, spacing: { after: 200 } }),
+                        new Paragraph({ text: conclusion, spacing: { after: 400 } })
+                    ]
+                }]
+            });
+
+            const blob = await Packer.toBlob(doc);
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `informe_aislamientos_${periodo.replace(/\s/g, '_')}.docx`;
+            a.click();
+            URL.revokeObjectURL(url);
+        };
+
+        // ==========================================
+        // LOGIN / REGISTRO
+        // ==========================================
+        const LoginRegistro = ({ onLogin }) => {
+            const [modo, setModo] = useState('login');
+            const [formData, setFormData] = useState({ username: '', password: '', nombre: '', rol: '', hospital: '', servicio: '' });
+            const [error, setError] = useState('');
+            const [cargando, setCargando] = useState(false);
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                setError('');
+                setCargando(true);
+
+                if (modo === 'login') {
+                    const result = await loginUser(formData.username, formData.password);
+                    if (result.status === 'success' && result.user) {
+                        onLogin(result.user);
+                    } else {
+                        setError(result.message || 'Usuario o contraseña incorrectos');
+                    }
+                } else {
+                    if (!formData.nombre || !formData.rol || !formData.hospital || !formData.username || !formData.password) {
+                        setError('Completa todos los campos obligatorios');
+                        setCargando(false);
+                        return;
+                    }
+                    const result = await registerUser(formData);
+                    if (result.status === 'success') {
+                        alert('✅ Usuario registrado correctamente. Ahora puedes iniciar sesión.');
+                        setModo('login');
+                        setFormData({ ...formData, password: '' });
+                    } else {
+                        setError(result.message || 'Error al registrar usuario');
+                    }
+                }
+                setCargando(false);
+            };
+
+            return (
+                <div className="min-h-screen bg-gradient-to-br from-blue-50 to-slate-100 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl shadow-xl p-8 w-full max-w-md">
+                        <div className="text-center mb-6">
+                            <div className="text-5xl mb-2">🦠</div>
+                            <h1 className="text-2xl font-bold text-slate-800">Aislamientos - SESCAM</h1>
+                            <p className="text-slate-500 text-sm mt-1">Medicina Preventiva y Salud Pública</p>
+                        </div>
+
+                        <div className="flex mb-6 bg-slate-100 rounded-lg p-1">
+                            <button onClick={() => { setModo('login'); setError(''); }} className={`flex-1 py-2 rounded-lg font-semibold transition-all ${modo === 'login' ? 'bg-white text-blue-600 shadow' : 'text-slate-500'}`}>Iniciar sesión</button>
+                            <button onClick={() => { setModo('registro'); setError(''); }} className={`flex-1 py-2 rounded-lg font-semibold transition-all ${modo === 'registro' ? 'bg-white text-blue-600 shadow' : 'text-slate-500'}`}>Registrarse</button>
+                        </div>
+
+                        <form onSubmit={handleSubmit} className="space-y-4">
+                            {modo === 'registro' && (
+                                <>
+                                    <input type="text" placeholder="Nombre completo" value={formData.nombre} onChange={e => setFormData({ ...formData, nombre: e.target.value })} className="w-full px-4 py-3 border-2 border-slate-300 rounded-lg focus:border-blue-500 outline-none" />
+                                    <select value={formData.rol} onChange={e => setFormData({ ...formData, rol: e.target.value })} className="w-full px-4 py-3 border-2 border-slate-300 rounded-lg focus:border-blue-500 outline-none">
+                                        <option value="">Selecciona tu rol</option>
+                                        {roles.map(r => <option key={r} value={r}>{r}</option>)}
+                                    </select>
+                                    <select value={formData.hospital} onChange={e => setFormData({ ...formData, hospital: e.target.value })} className="w-full px-4 py-3 border-2 border-slate-300 rounded-lg focus:border-blue-500 outline-none">
+                                        <option value="">Selecciona tu hospital</option>
+                                        {hospitales.map(h => <option key={h} value={h}>{h}</option>)}
+                                    </select>
+                                    <select value={formData.servicio} onChange={e => setFormData({ ...formData, servicio: e.target.value })} className="w-full px-4 py-3 border-2 border-slate-300 rounded-lg focus:border-blue-500 outline-none">
+                                        {formData.hospital && serviciosPorHospital[formData.hospital]
+                                            ? serviciosPorHospital[formData.hospital].map(s => <option key={s} value={s}>{s}</option>)
+                                            : <option value="Medicina Preventiva">Medicina Preventiva</option>}
+                                    </select>
+                                </>
+                            )}
+                            <input type="text" placeholder="Nombre de usuario" value={formData.username} onChange={e => setFormData({ ...formData, username: e.target.value })} className="w-full px-4 py-3 border-2 border-slate-300 rounded-lg focus:border-blue-500 outline-none" />
+                            <input type="password" placeholder="Contraseña" value={formData.password} onChange={e => setFormData({ ...formData, password: e.target.value })} className="w-full px-4 py-3 border-2 border-slate-300 rounded-lg focus:border-blue-500 outline-none" />
+                            {error && <div className="bg-red-50 border-2 border-red-300 text-red-700 px-4 py-3 rounded-lg text-sm">{error}</div>}
+                            <button type="submit" disabled={cargando} className="w-full bg-blue-600 text-white font-bold py-3 rounded-lg hover:bg-blue-700 transition disabled:bg-slate-400">
+                                {cargando ? 'Procesando...' : (modo === 'login' ? 'Iniciar Sesión' : 'Registrarse')}
+                            </button>
+                        </form>
+                        <p className="text-xs text-slate-400 text-center mt-4">Usa las mismas credenciales que en la app de Higiene de Manos.</p>
+                    </div>
+                </div>
+            );
+        };
+
+        // ==========================================
+        // PANEL ADMINISTRADOR
+        // ==========================================
+        const PanelAdmin = ({ onClose }) => {
+            const [autenticado, setAutenticado] = useState(false);
+            const [password, setPassword] = useState('');
+
+            const handleLogin = () => {
+                if (password === ADMIN_PASSWORD) setAutenticado(true);
+                else alert('❌ Contraseña incorrecta');
+            };
+
+            if (!autenticado) {
+                return (
+                    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+                        <div className="bg-white rounded-2xl p-8 w-full max-w-md">
+                            <h2 className="text-2xl font-bold mb-4">🔐 Panel Administrador</h2>
+                            <input type="password" placeholder="Contraseña de administrador" value={password} onChange={e => setPassword(e.target.value)} onKeyPress={e => e.key === 'Enter' && handleLogin()} className="w-full px-4 py-3 border-2 border-slate-300 rounded-lg mb-4" />
+                            <div className="flex gap-2">
+                                <button onClick={handleLogin} className="flex-1 bg-blue-600 text-white py-3 rounded-lg font-bold">Entrar</button>
+                                <button onClick={onClose} className="flex-1 bg-slate-300 py-3 rounded-lg font-bold">Cancelar</button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 overflow-y-auto">
+                    <div className="bg-white rounded-2xl p-8 w-full max-w-4xl my-8">
+                        <div className="flex justify-between items-center mb-6">
+                            <h2 className="text-3xl font-bold">⚙️ Panel Administrador</h2>
+                            <button onClick={onClose} className="text-4xl hover:text-red-600">×</button>
+                        </div>
+                        <div className="space-y-6">
+                            <div className="bg-blue-50 border-l-4 border-blue-600 p-6 rounded-lg">
+                                <h3 className="font-bold text-xl mb-3 text-blue-800">☁️ Datos en la Nube</h3>
+                                <p className="text-blue-700">Las observaciones de aislamiento se guardan en la hoja <strong>"Aislamientos"</strong> del mismo Google Sheets que usa Higiene de Manos.</p>
+                            </div>
+                            <div className="bg-green-50 border-l-4 border-green-600 p-6 rounded-lg">
+                                <h3 className="font-bold text-xl mb-3 text-green-800">📊 Acceso a los Datos</h3>
+                                <ul className="list-disc list-inside text-green-700 space-y-2">
+                                    <li><strong>Hoja "Usuarios":</strong> usuarios registrados (compartida con Higiene de Manos)</li>
+                                    <li><strong>Hoja "Aislamientos":</strong> todas las observaciones con AIS-ID</li>
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // ==========================================
+        // COMPONENTE: ITEM DE CHECKLIST
+        // ==========================================
+        const ChecklistItem = ({ label, checked, onChange }) => (
+            <button
+                type="button"
+                onClick={() => onChange(!checked)}
+                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg border-2 text-sm font-medium text-left transition-all ${
+                    checked ? 'bg-green-50 border-green-500 text-green-800' : 'bg-slate-50 border-slate-300 text-slate-600 hover:border-slate-400'
+                }`}
+            >
+                <span className={`w-5 h-5 rounded flex items-center justify-center text-xs shrink-0 ${checked ? 'bg-green-600 text-white' : 'bg-white border-2 border-slate-300'}`}>
+                    {checked ? '✓' : ''}
+                </span>
+                {label}
+            </button>
+        );
+
+        // ==========================================
+        // VISTA FORMULARIO
+        // ==========================================
+        const observacionVacia = () => ({
+            fecha: new Date().toISOString().split('T')[0],
+            hora: new Date().toTimeString().slice(0, 5),
+            observador: '', hospital: '', planta: '', servicio: '', unidad: '', habitacion: '', cama: '',
+            tipoAislamiento: 'Contacto', diagnostico: '',
+            cartelColocado: false, cartelVisible: false, cartelCumplimentado: false,
+            puertaCerrada: false, materialExclusivo: false, contenedorResiduos: false, solucionHidroalcoholica: false, lavamanosOperativo: false, habitacionLimpia: false,
+            guantesDisponibles: false, bataDisponible: false, mascarillaQuirurgica: false, ffp2ffp3: false, proteccionOcular: false,
+            profesionales: [nuevoProfesional()],
+            pacienteInformado: false, pacienteMascarilla: false, pacienteCumple: false,
+            visitantesExisten: false, visitantesInformados: false, visitantesEpis: false, visitantesHM: false,
+            incidencias: [], comentarios: '', valoracion: '', accion: ''
+        });
+
+        const VistaFormulario = ({ currentUser }) => {
+            const [f, setF] = useState({ ...observacionVacia(), observador: currentUser.nombre, hospital: currentUser.hospital || '' });
+            const [guardando, setGuardando] = useState(false);
+            const cumplimiento = calcularCumplimiento(f);
+
+            const set = (campo, valor) => setF(prev => ({ ...prev, [campo]: valor }));
+
+            const actualizarProfesional = (id, campo, valor) => {
+                setF(prev => ({ ...prev, profesionales: prev.profesionales.map(p => p.id === id ? { ...p, [campo]: valor } : p) }));
+            };
+
+            const toggleIncidencia = (inc) => {
+                setF(prev => ({
+                    ...prev,
+                    incidencias: prev.incidencias.includes(inc) ? prev.incidencias.filter(i => i !== inc) : [...prev.incidencias, inc]
+                }));
+            };
+
+            const guardar = async () => {
+                if (!f.observador || !f.hospital || !f.servicio) {
+                    alert('⚠️ Completa al menos Observador, Hospital y Servicio');
+                    return;
+                }
+                setGuardando(true);
+                const obsID = await generateObsID(f.fecha, f.hospital);
+                const resultado = await guardarObservacionAislamiento({
+                    observacionID: obsID,
+                    fecha: f.fecha, hora: f.hora, observador: f.observador,
+                    hospital: f.hospital, planta: f.planta, servicio: f.servicio, unidad: f.unidad, habitacion: f.habitacion, cama: f.cama,
+                    tipoAislamiento: f.tipoAislamiento, diagnostico: f.diagnostico,
+                    cumplimiento: calcularCumplimiento(f),
+                    incidencias: f.incidencias.join('|'),
+                    valoracion: f.valoracion, accion: f.accion, comentarios: f.comentarios,
+                    profesionalesJSON: JSON.stringify(f.profesionales),
+                    username: currentUser.username
+                });
+                setGuardando(false);
+
+                if (resultado.status === 'success') {
+                    alert(`✅ Observación guardada\n☁️ ID: ${obsID}`);
+                    setF({ ...observacionVacia(), observador: currentUser.nombre, hospital: currentUser.hospital || '' });
+                } else {
+                    alert('⚠️ Error al guardar en la nube. Intenta de nuevo.');
+                }
+            };
+
+            return (
+                <div className="max-w-4xl mx-auto space-y-6">
+                    {/* Cumplimiento en vivo */}
+                    <div className="bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+                        <div className="flex justify-between items-center">
+                            <div>
+                                <div className="font-bold text-slate-800">Cumplimiento estimado</div>
+                                <div className="text-sm text-slate-500">Se calcula en tiempo real según lo marcado</div>
+                            </div>
+                            <div className={`text-4xl font-bold ${cumplimiento >= 90 ? 'text-green-600' : cumplimiento >= 70 ? 'text-yellow-600' : 'text-red-600'}`}>{cumplimiento}%</div>
+                        </div>
+                    </div>
+
+                    {/* Datos generales */}
+                    <div className="bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+                        <h2 className="text-2xl font-bold text-slate-800 mb-6">1. Datos generales</h2>
+                        <div className="grid md:grid-cols-2 gap-4">
+                            <div>
+                                <label className="block text-sm font-semibold text-slate-700 mb-2">Fecha *</label>
+                                <input type="date" value={f.fecha} onChange={e => set('fecha', e.target.value)} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg" />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-semibold text-slate-700 mb-2">Hora *</label>
+                                <input type="time" value={f.hora} onChange={e => set('hora', e.target.value)} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg" />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-semibold text-slate-700 mb-2">Observador *</label>
+                                <input type="text" value={f.observador} onChange={e => set('observador', e.target.value)} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg" />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-semibold text-slate-700 mb-2">Hospital *</label>
+                                <select value={f.hospital} onChange={e => set('hospital', e.target.value)} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg">
+                                    <option value="">Seleccionar...</option>
+                                    {hospitales.map(h => <option key={h} value={h}>{h}</option>)}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-semibold text-slate-700 mb-2">Planta / Localidad</label>
+                                <select value={f.planta} onChange={e => set('planta', e.target.value)} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg">
+                                    <option value="">Seleccionar...</option>
+                                    {(plantasPorHospital[f.hospital] || []).map(p => <option key={p} value={p}>{p}</option>)}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-semibold text-slate-700 mb-2">Servicio *</label>
+                                <select value={f.servicio} onChange={e => set('servicio', e.target.value)} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg">
+                                    <option value="">Seleccionar...</option>
+                                    {(serviciosPorHospital[f.hospital] || []).map(s => <option key={s} value={s}>{s}</option>)}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-semibold text-slate-700 mb-2">Unidad</label>
+                                <input type="text" value={f.unidad} onChange={e => set('unidad', e.target.value)} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg" />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-semibold text-slate-700 mb-2">Habitación</label>
+                                <input type="text" value={f.habitacion} onChange={e => set('habitacion', e.target.value)} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg" />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-semibold text-slate-700 mb-2">Nº cama</label>
+                                <input type="text" value={f.cama} onChange={e => set('cama', e.target.value)} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg" />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Tipo de aislamiento */}
+                    <div className="bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+                        <h2 className="text-2xl font-bold text-slate-800 mb-4">2. Tipo de aislamiento</h2>
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-6">
+                            {tiposAislamiento.map(t => {
+                                const sel = f.tipoAislamiento === t.id;
+                                return (
+                                    <button key={t.id} type="button" onClick={() => set('tipoAislamiento', t.id)}
+                                        className={`p-4 rounded-xl border-2 transition-all transform hover:scale-105 ${sel ? t.colorSel + ' shadow-lg scale-105 border-4' : t.color}`}>
+                                        <div className="text-3xl mb-1">{t.icono}</div>
+                                        <div className="text-xs font-bold">{t.id}</div>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <label className="block text-sm font-semibold text-slate-700 mb-2">Diagnóstico (opcional)</label>
+                        <select value={f.diagnostico} onChange={e => set('diagnostico', e.target.value)} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg">
+                            <option value="">-- Seleccionar --</option>
+                            {diagnosticos.map(d => <option key={d} value={d}>{d}</option>)}
+                        </select>
+                    </div>
+
+                    {/* Checklists */}
+                    <div className="grid md:grid-cols-3 gap-4">
+                        <div className="bg-white rounded-2xl shadow-lg p-5 border border-slate-200">
+                            <h3 className="font-bold text-slate-800 mb-3">🪧 Cartelería</h3>
+                            <div className="space-y-2">
+                                <ChecklistItem label="Cartel colocado" checked={f.cartelColocado} onChange={v => set('cartelColocado', v)} />
+                                <ChecklistItem label="Visible desde el exterior" checked={f.cartelVisible} onChange={v => set('cartelVisible', v)} />
+                                <ChecklistItem label="Correctamente cumplimentado" checked={f.cartelCumplimentado} onChange={v => set('cartelCumplimentado', v)} />
+                            </div>
+                        </div>
+                        <div className="bg-white rounded-2xl shadow-lg p-5 border border-slate-200">
+                            <h3 className="font-bold text-slate-800 mb-3">🚪 Habitación</h3>
+                            <div className="space-y-2">
+                                <ChecklistItem label="Puerta cerrada (si procede)" checked={f.puertaCerrada} onChange={v => set('puertaCerrada', v)} />
+                                <ChecklistItem label="Material exclusivo" checked={f.materialExclusivo} onChange={v => set('materialExclusivo', v)} />
+                                <ChecklistItem label="Contenedor de residuos disponible" checked={f.contenedorResiduos} onChange={v => set('contenedorResiduos', v)} />
+                                <ChecklistItem label="Solución hidroalcohólica disponible" checked={f.solucionHidroalcoholica} onChange={v => set('solucionHidroalcoholica', v)} />
+                                <ChecklistItem label="Lavamanos operativo" checked={f.lavamanosOperativo} onChange={v => set('lavamanosOperativo', v)} />
+                                <ChecklistItem label="Habitación limpia" checked={f.habitacionLimpia} onChange={v => set('habitacionLimpia', v)} />
+                            </div>
+                        </div>
+                        <div className="bg-white rounded-2xl shadow-lg p-5 border border-slate-200">
+                            <h3 className="font-bold text-slate-800 mb-3">🧤 Equipos de protección</h3>
+                            <div className="space-y-2">
+                                <ChecklistItem label="Guantes disponibles" checked={f.guantesDisponibles} onChange={v => set('guantesDisponibles', v)} />
+                                <ChecklistItem label="Bata disponible" checked={f.bataDisponible} onChange={v => set('bataDisponible', v)} />
+                                <ChecklistItem label="Mascarilla quirúrgica" checked={f.mascarillaQuirurgica} onChange={v => set('mascarillaQuirurgica', v)} />
+                                <ChecklistItem label="FFP2/FFP3" checked={f.ffp2ffp3} onChange={v => set('ffp2ffp3', v)} />
+                                <ChecklistItem label="Protección ocular" checked={f.proteccionOcular} onChange={v => set('proteccionOcular', v)} />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Personal sanitario observado */}
+                    <div className="bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+                        <h2 className="text-2xl font-bold text-slate-800 mb-4">Personal sanitario observado</h2>
+                        <div className="space-y-4">
+                            {f.profesionales.map((p, idx) => (
+                                <div key={p.id} className="border-2 border-slate-200 rounded-xl p-4">
+                                    <div className="flex justify-between items-center mb-3">
+                                        <span className="font-bold text-slate-700">Profesional {idx + 1}</span>
+                                        {f.profesionales.length > 1 && (
+                                            <button onClick={() => setF(prev => ({ ...prev, profesionales: prev.profesionales.filter(x => x.id !== p.id) }))} className="text-red-600 font-bold text-sm">✕ quitar</button>
+                                        )}
+                                    </div>
+                                    <div className="grid md:grid-cols-3 gap-4">
+                                        <div>
+                                            <p className="text-xs font-bold text-slate-500 mb-2">ANTES DE ENTRAR</p>
+                                            <div className="space-y-1.5">
+                                                <ChecklistItem label="Higiene de manos" checked={p.antesHM} onChange={v => actualizarProfesional(p.id, 'antesHM', v)} />
+                                                <ChecklistItem label="Bata" checked={p.antesBata} onChange={v => actualizarProfesional(p.id, 'antesBata', v)} />
+                                                <ChecklistItem label="Guantes" checked={p.antesGuantes} onChange={v => actualizarProfesional(p.id, 'antesGuantes', v)} />
+                                                <ChecklistItem label="Mascarilla adecuada" checked={p.antesMascarilla} onChange={v => actualizarProfesional(p.id, 'antesMascarilla', v)} />
+                                                <ChecklistItem label="Protección ocular" checked={p.antesProteccionOcular} onChange={v => actualizarProfesional(p.id, 'antesProteccionOcular', v)} />
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <p className="text-xs font-bold text-slate-500 mb-2">DURANTE LA ATENCIÓN</p>
+                                            <div className="space-y-1.5">
+                                                <ChecklistItem label="Mantiene medidas" checked={p.duranteMantiene} onChange={v => actualizarProfesional(p.id, 'duranteMantiene', v)} />
+                                                <ChecklistItem label="Evita contaminación cruzada" checked={p.duranteEvita} onChange={v => actualizarProfesional(p.id, 'duranteEvita', v)} />
+                                                <ChecklistItem label="Usa correctamente los EPIs" checked={p.duranteUsaEpis} onChange={v => actualizarProfesional(p.id, 'duranteUsaEpis', v)} />
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <p className="text-xs font-bold text-slate-500 mb-2">AL SALIR</p>
+                                            <div className="space-y-1.5">
+                                                <ChecklistItem label="Retira EPIs correctamente" checked={p.salidaRetira} onChange={v => actualizarProfesional(p.id, 'salidaRetira', v)} />
+                                                <ChecklistItem label="Higiene de manos" checked={p.salidaHM} onChange={v => actualizarProfesional(p.id, 'salidaHM', v)} />
+                                                <ChecklistItem label="Elimina residuos correctamente" checked={p.salidaResiduos} onChange={v => actualizarProfesional(p.id, 'salidaResiduos', v)} />
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                            <button onClick={() => setF(prev => ({ ...prev, profesionales: [...prev.profesionales, nuevoProfesional()] }))} className="w-full py-3 border-2 border-dashed border-blue-400 text-blue-600 font-bold rounded-lg hover:bg-blue-50">
+                                + Añadir profesional observado
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Paciente y visitantes */}
+                    <div className="grid md:grid-cols-2 gap-4">
+                        <div className="bg-white rounded-2xl shadow-lg p-5 border border-slate-200">
+                            <h3 className="font-bold text-slate-800 mb-3">🛏️ Paciente</h3>
+                            <div className="space-y-2">
+                                <ChecklistItem label="Informado del aislamiento" checked={f.pacienteInformado} onChange={v => set('pacienteInformado', v)} />
+                                <ChecklistItem label="Lleva mascarilla cuando sale" checked={f.pacienteMascarilla} onChange={v => set('pacienteMascarilla', v)} />
+                                <ChecklistItem label="Cumple medidas" checked={f.pacienteCumple} onChange={v => set('pacienteCumple', v)} />
+                            </div>
+                        </div>
+                        <div className="bg-white rounded-2xl shadow-lg p-5 border border-slate-200">
+                            <h3 className="font-bold text-slate-800 mb-3">👥 Visitantes</h3>
+                            <div className="space-y-2">
+                                <ChecklistItem label="Existen visitantes" checked={f.visitantesExisten} onChange={v => set('visitantesExisten', v)} />
+                                {f.visitantesExisten && (
+                                    <div className="pl-3 border-l-4 border-slate-200 space-y-2 mt-2">
+                                        <ChecklistItem label="Informados" checked={f.visitantesInformados} onChange={v => set('visitantesInformados', v)} />
+                                        <ChecklistItem label="Utilizan EPIs" checked={f.visitantesEpis} onChange={v => set('visitantesEpis', v)} />
+                                        <ChecklistItem label="Higiene de manos" checked={f.visitantesHM} onChange={v => set('visitantesHM', v)} />
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Incidencias */}
+                    <div className="bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+                        <h2 className="text-2xl font-bold text-slate-800 mb-4">Incidencias</h2>
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                            {incidenciasDisponibles.map(inc => (
+                                <ChecklistItem key={inc} label={inc} checked={f.incidencias.includes(inc)} onChange={() => toggleIncidencia(inc)} />
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Comentarios */}
+                    <div className="bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+                        <h2 className="text-2xl font-bold text-slate-800 mb-4">Comentarios</h2>
+                        <textarea value={f.comentarios} onChange={e => set('comentarios', e.target.value)} rows="3" className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg" placeholder="Observaciones adicionales..."></textarea>
+                    </div>
+
+                    {/* Valoración final */}
+                    <div className="bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+                        <h2 className="text-2xl font-bold text-slate-800 mb-4">Valoración final</h2>
+                        <div className="grid md:grid-cols-2 gap-6">
+                            <div>
+                                <p className="text-sm font-semibold text-slate-700 mb-2">Cumplimiento</p>
+                                <div className="grid grid-cols-2 gap-2">
+                                    {valoraciones.map(v => (
+                                        <button key={v.id} type="button" onClick={() => set('valoracion', v.id)}
+                                            className={`py-3 rounded-lg font-semibold text-sm transition-all ${f.valoracion === v.id ? v.color + ' text-white shadow-lg scale-105' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'}`}>
+                                            {v.id}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div>
+                                <p className="text-sm font-semibold text-slate-700 mb-2">Acción realizada</p>
+                                <select value={f.accion} onChange={e => set('accion', e.target.value)} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg">
+                                    <option value="">-- Seleccionar --</option>
+                                    {acciones.map(a => <option key={a} value={a}>{a}</option>)}
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button onClick={guardar} disabled={guardando} className="w-full py-4 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold text-lg rounded-lg hover:from-blue-700 hover:to-blue-800 transition-all shadow-lg hover:shadow-xl transform hover:scale-105 disabled:opacity-50">
+                        {guardando ? '⏳ Guardando...' : '✅ Guardar observación'}
+                    </button>
+                </div>
+            );
+        };
+
+        // ==========================================
+        // VISTA HISTORIAL
+        // ==========================================
+        const VistaHistorial = ({ currentUser }) => {
+            const [datos, setDatos] = useState([]);
+            const [cargando, setCargando] = useState(false);
+            const [filtros, setFiltros] = useState({ observacionID: '', hospital: '', servicio: '', fechaInicio: '', fechaFin: '' });
+
+            useEffect(() => { cargarDatos(); }, [currentUser]);
+
+            const cargarDatos = async () => {
+                setCargando(true);
+                const result = await obtenerObservacionesAislamiento({}, currentUser);
+                if (result.success) setDatos(result.data.reverse());
+                setCargando(false);
+            };
+
+            const datosFiltrados = datos.filter(d => {
+                if (filtros.observacionID && !d.observacionID?.toLowerCase().includes(filtros.observacionID.toLowerCase())) return false;
+                if (filtros.hospital && d.hospital !== filtros.hospital) return false;
+                if (filtros.servicio && d.servicio !== filtros.servicio) return false;
+                if (filtros.fechaInicio && d.fecha < filtros.fechaInicio) return false;
+                if (filtros.fechaFin && d.fecha > filtros.fechaFin) return false;
+                return true;
+            });
+
+            const badge = (v) => v >= 90 ? 'bg-green-100 text-green-700' : v >= 70 ? 'bg-yellow-100 text-yellow-700' : 'bg-red-100 text-red-700';
+
+            return (
+                <div className="space-y-6">
+                    <div className="bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+                        <div className="flex justify-between items-center mb-4">
+                            <h2 className="text-2xl font-bold text-slate-800">
+                                📋 Historial de Observaciones
+                                {currentUser.rol === 'Coordinador@' && <span className="text-sm font-normal text-blue-600 ml-2">(Todas las observaciones)</span>}
+                            </h2>
+                            <div className="flex gap-2">
+                                <button onClick={() => exportarExcelAislamiento(datosFiltrados)} className="px-4 py-2 bg-green-600 text-white rounded-lg font-semibold hover:bg-green-700 text-sm">📥 Excel</button>
+                                <button onClick={cargarDatos} disabled={cargando} className="px-4 py-2 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-700 disabled:bg-gray-400 text-sm">
+                                    {cargando ? '⏳' : '🔄'} Actualizar
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="grid md:grid-cols-5 gap-4 mb-4">
+                            <input type="text" placeholder="Buscar por ID..." value={filtros.observacionID} onChange={e => setFiltros({ ...filtros, observacionID: e.target.value })} className="px-4 py-2 border-2 border-slate-300 rounded-lg" />
+                            <select value={filtros.hospital} onChange={e => setFiltros({ ...filtros, hospital: e.target.value })} className="px-4 py-2 border-2 border-slate-300 rounded-lg">
+                                <option value="">Todos los hospitales</option>
+                                {hospitales.map(h => <option key={h} value={h}>{h}</option>)}
+                            </select>
+                            <select value={filtros.servicio} onChange={e => setFiltros({ ...filtros, servicio: e.target.value })} className="px-4 py-2 border-2 border-slate-300 rounded-lg">
+                                <option value="">Todos los servicios</option>
+                                {(serviciosPorHospital[filtros.hospital] || []).map(s => <option key={s} value={s}>{s}</option>)}
+                            </select>
+                            <input type="date" value={filtros.fechaInicio} onChange={e => setFiltros({ ...filtros, fechaInicio: e.target.value })} className="px-4 py-2 border-2 border-slate-300 rounded-lg" />
+                            <input type="date" value={filtros.fechaFin} onChange={e => setFiltros({ ...filtros, fechaFin: e.target.value })} className="px-4 py-2 border-2 border-slate-300 rounded-lg" />
+                        </div>
+
+                        {cargando ? (
+                            <div className="text-center py-10 text-slate-400">⏳ Cargando...</div>
+                        ) : datosFiltrados.length === 0 ? (
+                            <div className="text-center py-10 text-slate-400">No hay observaciones registradas.</div>
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-sm">
+                                    <thead className="bg-slate-100 text-slate-700 text-left">
+                                        <tr>
+                                            <th className="px-3 py-2">Fecha</th>
+                                            <th className="px-3 py-2">Hospital / Servicio</th>
+                                            <th className="px-3 py-2">Tipo</th>
+                                            <th className="px-3 py-2">Cumplimiento</th>
+                                            <th className="px-3 py-2">Valoración</th>
+                                            <th className="px-3 py-2">Incidencias</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {datosFiltrados.map((o, i) => (
+                                            <tr key={i} className="border-t border-slate-200">
+                                                <td className="px-3 py-2 whitespace-nowrap">{o.fecha} {o.hora}</td>
+                                                <td className="px-3 py-2">{o.hospital} — {o.servicio}</td>
+                                                <td className="px-3 py-2">{o.tipoAislamiento}</td>
+                                                <td className="px-3 py-2"><span className={`px-2 py-0.5 rounded-full text-xs font-bold ${badge(o.cumplimiento)}`}>{o.cumplimiento}%</span></td>
+                                                <td className="px-3 py-2">{o.valoracion || '—'}</td>
+                                                <td className="px-3 py-2">{o.incidencias.length > 0 ? <span className="text-red-600 text-xs">{o.incidencias.length} incid.</span> : <span className="text-green-600 text-xs">Sin incidencias</span>}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        // ==========================================
+        // VISTA ANÁLISIS
+        // ==========================================
+        const VistaAnalisis = ({ currentUser }) => {
+            const [datos, setDatos] = useState([]);
+            const [cargando, setCargando] = useState(false);
+
+            useEffect(() => { cargar(); }, [currentUser]);
+
+            const cargar = async () => {
+                setCargando(true);
+                const result = await obtenerObservacionesAislamiento({}, currentUser);
+                if (result.success) setDatos(result.data);
+                setCargando(false);
+            };
+
+            if (cargando) return <div className="text-center py-10 text-slate-400">⏳ Cargando...</div>;
+            if (datos.length === 0) return <div className="bg-blue-50 rounded-2xl p-12 text-center border-2 border-blue-200"><div className="text-6xl mb-4">📊</div><h3 className="text-xl font-bold text-blue-800">Aún no hay datos para analizar</h3></div>;
+
+            const total = datos.length;
+            const media = Math.round(datos.reduce((a, o) => a + (o.cumplimiento || 0), 0) / total);
+
+            const porServicio = {};
+            datos.forEach(d => {
+                const s = d.servicio || 'Sin especificar';
+                if (!porServicio[s]) porServicio[s] = { total: 0, suma: 0 };
+                porServicio[s].total++;
+                porServicio[s].suma += (d.cumplimiento || 0);
+            });
+
+            const incidenciasCount = {};
+            datos.forEach(d => (d.incidencias || []).forEach(i => { incidenciasCount[i] = (incidenciasCount[i] || 0) + 1; }));
+            const incidenciasOrdenadas = Object.entries(incidenciasCount).sort((a, b) => b[1] - a[1]);
+
+            return (
+                <div className="space-y-6">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                        <div className="bg-white rounded-2xl shadow-lg p-5 border border-slate-200">
+                            <div className="text-sm text-slate-500">Total observaciones</div>
+                            <div className="text-3xl font-bold text-slate-800">{total}</div>
+                        </div>
+                        <div className="bg-white rounded-2xl shadow-lg p-5 border border-slate-200">
+                            <div className="text-sm text-slate-500">Cumplimiento medio</div>
+                            <div className={`text-3xl font-bold ${media >= 90 ? 'text-green-600' : media >= 70 ? 'text-yellow-600' : 'text-red-600'}`}>{media}%</div>
+                        </div>
+                        <div className="bg-white rounded-2xl shadow-lg p-5 border border-slate-200">
+                            <div className="text-sm text-slate-500">Con incidencias</div>
+                            <div className="text-3xl font-bold text-red-600">{datos.filter(d => (d.incidencias || []).length > 0).length}</div>
+                        </div>
+                        <div className="bg-white rounded-2xl shadow-lg p-5 border border-slate-200">
+                            <div className="text-sm text-slate-500">Sin incidencias</div>
+                            <div className="text-3xl font-bold text-green-600">{datos.filter(d => (d.incidencias || []).length === 0).length}</div>
+                        </div>
+                    </div>
+
+                    <div className="bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+                        <h3 className="font-bold text-slate-800 mb-4">Cumplimiento por servicio</h3>
+                        <div className="space-y-3">
+                            {Object.entries(porServicio).map(([s, d]) => {
+                                const pct = Math.round(d.suma / d.total);
+                                return (
+                                    <div key={s}>
+                                        <div className="flex justify-between text-sm mb-1"><span className="font-medium text-slate-700">{s}</span><span className="font-bold">{pct}% ({d.total})</span></div>
+                                        <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+                                            <div className={`h-full ${pct >= 90 ? 'bg-green-500' : pct >= 70 ? 'bg-yellow-500' : 'bg-red-500'}`} style={{ width: `${pct}%` }}></div>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    <div className="bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+                        <h3 className="font-bold text-slate-800 mb-4">Incidencias más frecuentes (Pareto)</h3>
+                        {incidenciasOrdenadas.length === 0 ? (
+                            <p className="text-slate-400 text-sm">No se han registrado incidencias.</p>
+                        ) : (
+                            <div className="space-y-3">
+                                {incidenciasOrdenadas.map(([inc, n]) => (
+                                    <div key={inc}>
+                                        <div className="flex justify-between text-sm mb-1"><span className="text-slate-700">{inc}</span><span className="font-bold">{n}</span></div>
+                                        <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                                            <div className="h-full bg-red-500" style={{ width: `${(n / incidenciasOrdenadas[0][1]) * 100}%` }}></div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        // ==========================================
+        // VISTA INFORMES
+        // ==========================================
+        const meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+
+        const VistaInformes = ({ currentUser }) => {
+            const [tipoInforme, setTipoInforme] = useState('mensual');
+            const [mes, setMes] = useState(new Date().getMonth() + 1);
+            const [año, setAño] = useState(new Date().getFullYear());
+            const [filtros, setFiltros] = useState({ hospital: '' });
+            const [datos, setDatos] = useState([]);
+            const [cargando, setCargando] = useState(false);
+            const [error, setError] = useState('');
+
+            const periodoTexto = tipoInforme === 'mensual' ? `${meses[mes - 1]} ${año}` : `Año ${año}`;
+
+            const cargarInforme = async () => {
+                setCargando(true);
+                setError('');
+                const filtrosFetch = tipoInforme === 'mensual' ? { mes, año, hospital: filtros.hospital } : { año, hospital: filtros.hospital };
+                const result = await obtenerObservacionesAislamiento(filtrosFetch, currentUser);
+                if (result.success) setDatos(result.data);
+                else setError(result.error || 'No se pudieron obtener los datos');
+                setCargando(false);
+            };
+
+            const media = datos.length ? Math.round(datos.reduce((a, o) => a + (o.cumplimiento || 0), 0) / datos.length) : 0;
+
+            return (
+                <div className="max-w-4xl mx-auto space-y-6">
+                    <div className="bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+                        <h2 className="text-2xl font-bold text-slate-800 mb-6">📄 Generar Informe</h2>
+                        <div className="grid md:grid-cols-4 gap-4 mb-4">
+                            <div>
+                                <label className="block text-sm font-semibold mb-2">Tipo de Informe</label>
+                                <select value={tipoInforme} onChange={e => setTipoInforme(e.target.value)} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg">
+                                    <option value="mensual">Mensual</option>
+                                    <option value="anual">Anual</option>
+                                </select>
+                            </div>
+                            {tipoInforme === 'mensual' && (
+                                <div>
+                                    <label className="block text-sm font-semibold mb-2">Mes</label>
+                                    <select value={mes} onChange={e => setMes(parseInt(e.target.value))} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg">
+                                        {meses.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
+                                    </select>
+                                </div>
+                            )}
+                            <div>
+                                <label className="block text-sm font-semibold mb-2">Año</label>
+                                <select value={año} onChange={e => setAño(parseInt(e.target.value))} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg">
+                                    {[2024, 2025, 2026, 2027].map(a => <option key={a} value={a}>{a}</option>)}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-semibold mb-2">Hospital (opcional)</label>
+                                <select value={filtros.hospital} onChange={e => setFiltros({ ...filtros, hospital: e.target.value })} className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg">
+                                    <option value="">Todos</option>
+                                    {hospitales.map(h => <option key={h} value={h}>{h}</option>)}
+                                </select>
+                            </div>
+                        </div>
+                        <button onClick={cargarInforme} disabled={cargando} className="w-full py-3 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 disabled:bg-gray-400">
+                            {cargando ? '⏳ Generando informe...' : '📊 Generar Informe'}
+                        </button>
+                        {error && <div className="mt-4 bg-red-50 border-2 border-red-300 rounded-lg p-4 text-red-800"><strong>Error:</strong> {error}</div>}
+                    </div>
+
+                    {!cargando && datos.length > 0 && (
+                        <div className="bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+                            <h3 className="text-xl font-bold mb-2">Informe: {periodoTexto}</h3>
+                            {filtros.hospital && <p className="text-sm text-slate-600 mb-4">Hospital: {filtros.hospital}</p>}
+                            <div className="grid md:grid-cols-3 gap-4 mb-6">
+                                <div className="bg-blue-50 rounded-lg p-4 border border-blue-200">
+                                    <div className="text-sm text-blue-600 font-semibold">Total Observaciones</div>
+                                    <div className="text-3xl font-bold text-blue-700">{datos.length}</div>
+                                </div>
+                                <div className="bg-green-50 rounded-lg p-4 border border-green-200">
+                                    <div className="text-sm text-green-600 font-semibold">Cumplimiento medio</div>
+                                    <div className="text-3xl font-bold text-green-700">{media}%</div>
+                                </div>
+                                <div className="bg-purple-50 rounded-lg p-4 border border-purple-200">
+                                    <div className="text-sm text-purple-600 font-semibold">Con incidencias</div>
+                                    <div className="text-3xl font-bold text-purple-700">{datos.filter(d => (d.incidencias || []).length > 0).length}</div>
+                                </div>
+                            </div>
+                            <div className="bg-blue-50 border-l-4 border-blue-600 p-4 mb-6">
+                                <h4 className="font-bold mb-2">Conclusión</h4>
+                                <p className="text-sm">
+                                    {media >= 90 ? 'El cumplimiento de las medidas de aislamiento es EXCELENTE (≥90%). Se recomienda mantener las buenas prácticas actuales.' :
+                                        media >= 70 ? 'El cumplimiento es ACEPTABLE (70-90%). Se recomienda reforzar la formación en los puntos débiles.' :
+                                        'El cumplimiento REQUIERE MEJORA (<70%). Se recomienda implementar acciones correctivas urgentes.'}
+                                </p>
+                            </div>
+                            <div className="grid md:grid-cols-2 gap-4">
+                                <button onClick={() => exportarInformeWordAislamiento(datos, periodoTexto, filtros)} className="py-3 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700">📄 Descargar Informe WORD</button>
+                                <button onClick={() => exportarExcelAislamiento(datos, `informe_aislamientos_${periodoTexto.replace(/\s/g, '_')}.xlsx`)} className="py-3 bg-green-600 text-white font-bold rounded-lg hover:bg-green-700">📥 Descargar Excel</button>
+                            </div>
+                        </div>
+                    )}
+
+                    {!cargando && datos.length === 0 && !error && (
+                        <div className="bg-blue-50 rounded-2xl p-12 text-center border-2 border-blue-200">
+                            <div className="text-6xl mb-4">📄</div>
+                            <h3 className="text-xl font-bold text-blue-800 mb-2">No hay datos para el período seleccionado</h3>
+                            <p className="text-blue-600">Selecciona otro período o genera el informe</p>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        // ==========================================
+        // APP PRINCIPAL
+        // ==========================================
+        const AislamientosApp = () => {
+            const [currentUser, setCurrentUserState] = useState(getCurrentUser());
+            const [vistaActual, setVistaActual] = useState('formulario');
+            const [showAdmin, setShowAdmin] = useState(false);
+
+            if (!currentUser) {
+                return <LoginRegistro onLogin={setCurrentUserState} />;
+            }
+
+            return (
+                <div className="min-h-screen bg-gradient-to-br from-blue-50 to-slate-100">
+                    {showAdmin && <PanelAdmin onClose={() => setShowAdmin(false)} />}
+
+                    <header className="bg-white shadow-lg border-b-4 border-blue-600">
+                        <div className="container mx-auto px-4 py-4">
+                            <div className="flex items-center justify-between">
+                                <div>
+                                    <h1 className="text-2xl md:text-3xl font-bold text-slate-800">🦠 Observación de Aislamientos</h1>
+                                    <p className="text-slate-600">{currentUser.nombre} • {currentUser.rol} • {currentUser.hospital}</p>
+                                </div>
+                                <div className="flex items-center space-x-2">
+                                    <button onClick={() => setShowAdmin(true)} className="px-4 py-2 bg-slate-600 text-white rounded-lg hover:bg-slate-700 text-sm">🔒 Admin</button>
+                                    <button onClick={() => { logoutUser(); setCurrentUserState(null); }} className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm">Cerrar sesión</button>
+                                </div>
+                            </div>
+                        </div>
+                    </header>
+
+                    <div className="bg-white shadow-md border-b-2 border-slate-200">
+                        <div className="container mx-auto px-4">
+                            <div className="flex space-x-1 overflow-x-auto">
+                                <button onClick={() => setVistaActual('formulario')} className={`flex-1 py-4 font-bold transition-all whitespace-nowrap ${vistaActual === 'formulario' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>📝 REGISTRAR</button>
+                                <button onClick={() => setVistaActual('historial')} className={`flex-1 py-4 font-bold transition-all whitespace-nowrap ${vistaActual === 'historial' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>📋 HISTORIAL</button>
+                                <button onClick={() => setVistaActual('analisis')} className={`flex-1 py-4 font-bold transition-all whitespace-nowrap ${vistaActual === 'analisis' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>📊 ANÁLISIS</button>
+                                <button onClick={() => setVistaActual('informes')} className={`flex-1 py-4 font-bold transition-all whitespace-nowrap ${vistaActual === 'informes' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>📄 INFORMES</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="container mx-auto px-4 py-6">
+                        {vistaActual === 'formulario' && <VistaFormulario currentUser={currentUser} />}
+                        {vistaActual === 'historial' && <VistaHistorial currentUser={currentUser} />}
+                        {vistaActual === 'analisis' && <VistaAnalisis currentUser={currentUser} />}
+                        {vistaActual === 'informes' && <VistaInformes currentUser={currentUser} />}
+                    </div>
+                </div>
+            );
+        };
+
+        // ==========================================
+        // RENDERIZAR APLICACIÓN
+        // ==========================================
+        ReactDOM.render(<AislamientosApp />, document.getElementById('root'));
+    </script>
+</body>
+</html>
